@@ -23,6 +23,15 @@ function Write-Step {
     Write-Host "==> $Message" -ForegroundColor Cyan
 }
 
+function Write-VerboseSummary {
+    param(
+        [string]$Label,
+        [object]$Value
+    )
+
+    Write-Verbose ("{0}: {1}" -f $Label, $Value)
+}
+
 function Add-WarningNote {
     param([string]$Message)
     if (-not [string]::IsNullOrWhiteSpace($Message)) {
@@ -166,6 +175,7 @@ function Resolve-OutputFilePath {
         New-Item -ItemType Directory -Path $parent -Force | Out-Null
     }
 
+    Write-VerboseSummary -Label 'Resolved HTML output path' -Value $expanded
     return $expanded
 }
 
@@ -178,6 +188,7 @@ function Ensure-Module {
 
     try {
         if (Get-Module -ListAvailable -Name $Name) {
+            Write-VerboseSummary -Label 'Loading installed module' -Value $Name
             Import-Module $Name -ErrorAction Stop | Out-Null
             return $true
         }
@@ -202,6 +213,7 @@ function Ensure-Module {
         Write-Step "Installing PowerShell module $Name"
         Install-Module -Name $Name -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop
         Import-Module $Name -ErrorAction Stop | Out-Null
+        Write-VerboseSummary -Label 'Installed and imported module' -Value $Name
         return $true
     }
     catch {
@@ -368,17 +380,21 @@ function Export-CsvSidecars {
     }
     $summaryRows | Export-Csv -LiteralPath $summaryPath -NoTypeInformation -Encoding utf8
     $writtenFiles.Add($summaryPath)
+    Write-VerboseSummary -Label 'Wrote CSV sidecar' -Value $summaryPath
 
     $domainsPath = Join-Path -Path $outputDirectory -ChildPath ("{0}-verified-domains.csv" -f $baseName)
     @($Payload.meta.verifiedDomains) | ForEach-Object { [pscustomobject]$_ } | Export-Csv -LiteralPath $domainsPath -NoTypeInformation -Encoding utf8
     $writtenFiles.Add($domainsPath)
+    Write-VerboseSummary -Label 'Wrote CSV sidecar' -Value $domainsPath
 
     foreach ($section in $Payload.sections.GetEnumerator()) {
         $csvPath = Join-Path -Path $outputDirectory -ChildPath ("{0}-{1}.csv" -f $baseName, $section.Key)
         @($section.Value | ForEach-Object { Convert-ObjectForCsv $_ }) | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Encoding utf8
         $writtenFiles.Add($csvPath)
+        Write-VerboseSummary -Label 'Wrote CSV sidecar' -Value $csvPath
     }
 
+    Write-VerboseSummary -Label 'Total CSV sidecars written' -Value $writtenFiles.Count
     return @($writtenFiles)
 }
 
@@ -579,6 +595,11 @@ function Connect-GraphInventory {
         $scopes += 'Files.Read.All'
     }
 
+    Write-VerboseSummary -Label 'Graph scopes requested' -Value ($scopes -join ', ')
+    if (-not [string]::IsNullOrWhiteSpace($TenantIdHint)) {
+        Write-VerboseSummary -Label 'Tenant ID hint provided' -Value $TenantIdHint
+    }
+
     $connectParams = @{
         Scopes    = $scopes
         NoWelcome = $true
@@ -601,6 +622,8 @@ function Connect-GraphInventory {
         throw "Signed in to tenant '$($organization.DisplayName)', but the expected domain '$ExpectedDomain' was not found in verified domains."
     }
 
+    Write-VerboseSummary -Label 'Connected tenant' -Value ("{0} ({1})" -f $organization.DisplayName, $organization.Id)
+    Write-VerboseSummary -Label 'Verified domain count' -Value $verifiedDomains.Count
     return $organization
 }
 
@@ -674,7 +697,9 @@ function Get-UserInventory {
         }
     }
 
-    return @($rows | Sort-Object DisplayName, UserPrincipalName)
+    $sorted = @($rows | Sort-Object DisplayName, UserPrincipalName)
+    Write-VerboseSummary -Label 'Collected Entra users' -Value $sorted.Count
+    return $sorted
 }
 
 function Get-MailboxInventory {
@@ -715,12 +740,18 @@ function Get-MailboxInventory {
     }
 
     $sorted = @($mailboxRows | Sort-Object DisplayName, PrimaryEmail)
-    return [pscustomobject]@{
+    $result = [pscustomobject]@{
         All    = $sorted
         User   = @($sorted | Where-Object { $_.RecipientTypeDetails -eq 'UserMailbox' })
         Shared = @($sorted | Where-Object { $_.RecipientTypeDetails -eq 'SharedMailbox' })
         Other  = @($sorted | Where-Object { $_.RecipientTypeDetails -notin @('UserMailbox', 'SharedMailbox') })
     }
+
+    Write-VerboseSummary -Label 'Collected total mailboxes' -Value $result.All.Count
+    Write-VerboseSummary -Label 'Collected user mailboxes' -Value $result.User.Count
+    Write-VerboseSummary -Label 'Collected shared mailboxes' -Value $result.Shared.Count
+    Write-VerboseSummary -Label 'Collected other mailboxes' -Value $result.Other.Count
+    return $result
 }
 
 function Get-DistributionGroups {
@@ -799,10 +830,14 @@ function Get-DistributionGroups {
             })
     }
 
-    return [pscustomobject]@{
+    $result = [pscustomobject]@{
         Groups      = @($groupRows | Sort-Object DisplayName, PrimaryEmail)
         Memberships = @($membershipRows | Sort-Object GroupDisplayName, MemberDisplayName, MemberIdentity)
     }
+
+    Write-VerboseSummary -Label 'Collected distribution groups' -Value $result.Groups.Count
+    Write-VerboseSummary -Label 'Collected distribution group membership rows' -Value $result.Memberships.Count
+    return $result
 }
 
 function Get-DynamicDistributionGroups {
@@ -830,7 +865,9 @@ function Get-DynamicDistributionGroups {
         }
     }
 
-    return @($rows | Sort-Object DisplayName, PrimaryEmail)
+    $sorted = @($rows | Sort-Object DisplayName, PrimaryEmail)
+    Write-VerboseSummary -Label 'Collected dynamic distribution groups' -Value $sorted.Count
+    return $sorted
 }
 
 function Get-TeamInventory {
@@ -885,6 +922,7 @@ function Get-TeamInventory {
     }
 
     if (Ensure-Module -Name 'MicrosoftTeams' -Optional) {
+        Write-Verbose 'MicrosoftTeams module is available; attempting Teams PowerShell enrichment.'
         try {
             Write-Step 'Authenticating to Microsoft Teams'
             if ([string]::IsNullOrWhiteSpace($TenantIdentifier)) {
@@ -957,6 +995,9 @@ function Get-TeamInventory {
             Add-WarningNote "Teams PowerShell enrichment was unavailable: $($_.Exception.Message)"
         }
     }
+    else {
+        Write-Verbose 'MicrosoftTeams module is unavailable; using Exchange-backed team discovery only.'
+    }
 
     if ($teamRows.Count -eq 0) {
         foreach ($group in $teamGroups) {
@@ -1010,10 +1051,14 @@ function Get-TeamInventory {
         Add-Note 'Teams are discovered from Microsoft 365 groups provisioned with Teams and enriched with Teams PowerShell when available.'
     }
 
-    return [pscustomobject]@{
+    $result = [pscustomobject]@{
         Teams       = @($teamRows | Sort-Object DisplayName, PrimaryEmail)
         Memberships = @($teamMembershipRows | Sort-Object TeamDisplayName, MemberRole, MemberDisplayName, MemberIdentity)
     }
+
+    Write-VerboseSummary -Label 'Collected Teams' -Value $result.Teams.Count
+    Write-VerboseSummary -Label 'Collected team membership rows' -Value $result.Memberships.Count
+    return $result
 }
 
 function Get-OneDriveInventory {
@@ -1026,6 +1071,7 @@ function Get-OneDriveInventory {
 
     $eligibleUsers = @($Users | Where-Object { $_.UserType -ne 'Guest' })
     $eligibleUsers = Apply-DomainScope -Rows $eligibleUsers -FieldName 'PrimaryEmailDomain' -Domains $DomainScope
+    Write-VerboseSummary -Label 'Eligible OneDrive user accounts' -Value $eligibleUsers.Count
 
     $rows = [System.Collections.Generic.List[object]]::new()
     $notProvisionedCount = 0
@@ -1083,11 +1129,15 @@ function Get-OneDriveInventory {
         Add-Note ("{0} member user account(s) did not return a provisioned OneDrive." -f $notProvisionedCount)
     }
 
-    return [pscustomobject]@{
+    $result = [pscustomobject]@{
         Rows               = @($rows | Sort-Object OwnerDisplayName, OwnerUserPrincipalName)
         NotProvisionedCount = $notProvisionedCount
         AttemptedUserCount = $userList.Count
     }
+
+    Write-VerboseSummary -Label 'Collected OneDrive rows' -Value $result.Rows.Count
+    Write-VerboseSummary -Label 'Users without provisioned OneDrive' -Value $result.NotProvisionedCount
+    return $result
 }
 
 function Get-SharePointInventory {
@@ -1133,7 +1183,9 @@ function Get-SharePointInventory {
     }
 
     Add-Note 'SharePoint site discovery uses Microsoft Graph delegated access. If your admin account lacks consent or visibility, this section can be incomplete.'
-    return @($rows | Sort-Object Url)
+    $sorted = @($rows | Sort-Object Url)
+    Write-VerboseSummary -Label 'Collected SharePoint sites' -Value $sorted.Count
+    return $sorted
 }
 
 function Add-AliasEntries {
@@ -1264,10 +1316,14 @@ function Build-AliasDirectory {
         }
     }
 
-    return [pscustomobject]@{
+    $result = [pscustomobject]@{
         Entries    = $sortedEntries
         Collisions = @($collisions | Sort-Object Address)
     }
+
+    Write-VerboseSummary -Label 'Collected alias directory rows' -Value $result.Entries.Count
+    Write-VerboseSummary -Label 'Detected alias collisions' -Value $result.Collisions.Count
+    return $result
 }
 
 function New-ReportPayload {
@@ -1326,7 +1382,9 @@ function New-ReportPayload {
         Add-Note ("Report scope is filtered to the following primary email domain(s): {0}" -f (Get-JoinedText $effectiveDomainScope))
     }
 
-    return [ordered]@{
+    Write-VerboseSummary -Label 'Effective domain scope' -Value $(if (@($effectiveDomainScope).Count -gt 0) { $effectiveDomainScope -join ', ' } else { 'All primary domains' })
+
+    $payload = [ordered]@{
         meta = [ordered]@{
             tenantDisplayName = $Tenant.DisplayName
             tenantId          = "$($Tenant.Id)"
@@ -1377,6 +1435,12 @@ function New-ReportPayload {
             aliases                   = @($domainScopedAliases)
         }
     }
+
+    foreach ($summaryItem in $payload.summary.GetEnumerator()) {
+        Write-VerboseSummary -Label ("Report summary {0}" -f $summaryItem.Key) -Value $summaryItem.Value
+    }
+
+    return $payload
 }
 
 function New-HtmlReport {
@@ -2562,6 +2626,7 @@ function New-HtmlReport {
     $html = $html.Replace('__REPORT_DATA_JSON__', $json)
 
     Set-Content -LiteralPath $FilePath -Value $html -Encoding utf8
+    Write-VerboseSummary -Label 'Wrote HTML report' -Value $FilePath
 }
 
 function Disconnect-Sessions {
@@ -2607,6 +2672,12 @@ try {
     $TenantId = Read-OptionalValue -Prompt 'Optional tenant ID GUID (recommended when your account touches multiple tenants)' -CurrentValue $TenantId
     $PrimaryEmailDomainFilter = Get-OptionalDomainFilter -CurrentValue $PrimaryEmailDomainFilter
     $OutputPath = Resolve-OutputFilePath -CurrentValue $OutputPath
+
+    Write-VerboseSummary -Label 'Expected tenant domain' -Value $ExpectedTenantDomain
+    Write-VerboseSummary -Label 'Primary email domain filter' -Value $(if (@($PrimaryEmailDomainFilter).Count -gt 0) { $PrimaryEmailDomainFilter -join ', ' } else { 'None' })
+    Write-VerboseSummary -Label 'Skip Teams collection' -Value $SkipTeams.IsPresent
+    Write-VerboseSummary -Label 'Skip OneDrive collection' -Value $SkipOneDrive.IsPresent
+    Write-VerboseSummary -Label 'Skip SharePoint collection' -Value $SkipSharePoint.IsPresent
 
     Write-Step 'Checking required modules'
     Ensure-Module -Name 'ExchangeOnlineManagement' | Out-Null

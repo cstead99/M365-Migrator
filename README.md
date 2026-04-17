@@ -77,6 +77,14 @@ Run the report script with fully interactive prompts:
 pwsh ./Export-M365TenantMigrationReport.ps1
 ```
 
+For a more detailed live console trace while the report is running, use PowerShell's verbose mode:
+
+```powershell
+pwsh ./Export-M365TenantMigrationReport.ps1 -v
+```
+
+`-v` is the shorthand form of PowerShell's built-in `-Verbose` common parameter. It adds stage-level details such as module loading, selected scope, collection counts, and output file paths without changing the default report contents.
+
 Or prefill the tenant details on the command line:
 
 ```powershell
@@ -95,6 +103,7 @@ You can skip slower or permission-sensitive workloads when you only need identit
 ```powershell
 pwsh ./Export-M365TenantMigrationReport.ps1 `
   -ExpectedTenantDomain contoso.onmicrosoft.com `
+  -v `
   -SkipTeams `
   -SkipOneDrive `
   -SkipSharePoint

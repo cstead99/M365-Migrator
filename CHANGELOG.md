@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added stage-level verbose console tracing for the main report script via PowerShell `-Verbose` / `-v`.
+
 ## v1.0.0 - 2026-04-16
 
 Initial public release.
