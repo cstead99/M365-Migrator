@@ -32,6 +32,33 @@ function Write-VerboseSummary {
     Write-Verbose ("{0}: {1}" -f $Label, $Value)
 }
 
+function Get-ItemCount {
+    param([AllowNull()][object]$InputObject)
+
+    if ($null -eq $InputObject) {
+        return 0
+    }
+
+    if ($InputObject -is [string]) {
+        return 1
+    }
+
+    $countProperty = $InputObject.PSObject.Properties['Count']
+    if ($null -ne $countProperty -and $null -ne $countProperty.Value) {
+        return [int]$countProperty.Value
+    }
+
+    if ($InputObject -is [System.Collections.ICollection]) {
+        return $InputObject.Count
+    }
+
+    if ($InputObject -is [System.Collections.IEnumerable]) {
+        return @($InputObject).Count
+    }
+
+    return 1
+}
+
 function Add-WarningNote {
     param([string]$Message)
     if (-not [string]::IsNullOrWhiteSpace($Message)) {
@@ -454,7 +481,7 @@ function Export-CsvSidecars {
         Write-VerboseSummary -Label 'Wrote CSV sidecar' -Value $csvPath
     }
 
-    Write-VerboseSummary -Label 'Total CSV sidecars written' -Value $writtenFiles.Count
+    Write-VerboseSummary -Label 'Total CSV sidecars written' -Value (Get-ItemCount $writtenFiles)
     return @($writtenFiles)
 }
 
@@ -683,7 +710,7 @@ function Connect-GraphInventory {
     }
 
     Write-VerboseSummary -Label 'Connected tenant' -Value ("{0} ({1})" -f $organization.DisplayName, $organization.Id)
-    Write-VerboseSummary -Label 'Verified domain count' -Value $verifiedDomains.Count
+    Write-VerboseSummary -Label 'Verified domain count' -Value (Get-ItemCount $verifiedDomains)
     return $organization
 }
 
@@ -758,7 +785,7 @@ function Get-UserInventory {
     }
 
     $sorted = @($rows | Sort-Object DisplayName, UserPrincipalName)
-    Write-VerboseSummary -Label 'Collected Entra users' -Value $sorted.Count
+    Write-VerboseSummary -Label 'Collected Entra users' -Value (Get-ItemCount $sorted)
     return $sorted
 }
 
@@ -807,10 +834,10 @@ function Get-MailboxInventory {
         Other  = @($sorted | Where-Object { $_.RecipientTypeDetails -notin @('UserMailbox', 'SharedMailbox') })
     }
 
-    Write-VerboseSummary -Label 'Collected total mailboxes' -Value $result.All.Count
-    Write-VerboseSummary -Label 'Collected user mailboxes' -Value $result.User.Count
-    Write-VerboseSummary -Label 'Collected shared mailboxes' -Value $result.Shared.Count
-    Write-VerboseSummary -Label 'Collected other mailboxes' -Value $result.Other.Count
+    Write-VerboseSummary -Label 'Collected total mailboxes' -Value (Get-ItemCount $result.All)
+    Write-VerboseSummary -Label 'Collected user mailboxes' -Value (Get-ItemCount $result.User)
+    Write-VerboseSummary -Label 'Collected shared mailboxes' -Value (Get-ItemCount $result.Shared)
+    Write-VerboseSummary -Label 'Collected other mailboxes' -Value (Get-ItemCount $result.Other)
     return $result
 }
 
@@ -895,8 +922,8 @@ function Get-DistributionGroups {
         Memberships = @($membershipRows | Sort-Object GroupDisplayName, MemberDisplayName, MemberIdentity)
     }
 
-    Write-VerboseSummary -Label 'Collected distribution groups' -Value $result.Groups.Count
-    Write-VerboseSummary -Label 'Collected distribution group membership rows' -Value $result.Memberships.Count
+    Write-VerboseSummary -Label 'Collected distribution groups' -Value (Get-ItemCount $result.Groups)
+    Write-VerboseSummary -Label 'Collected distribution group membership rows' -Value (Get-ItemCount $result.Memberships)
     return $result
 }
 
@@ -926,7 +953,7 @@ function Get-DynamicDistributionGroups {
     }
 
     $sorted = @($rows | Sort-Object DisplayName, PrimaryEmail)
-    Write-VerboseSummary -Label 'Collected dynamic distribution groups' -Value $sorted.Count
+    Write-VerboseSummary -Label 'Collected dynamic distribution groups' -Value (Get-ItemCount $sorted)
     return $sorted
 }
 
@@ -1133,8 +1160,8 @@ function Get-TeamInventory {
         Memberships = @($teamMembershipRows | Sort-Object TeamDisplayName, MemberRole, MemberDisplayName, MemberIdentity)
     }
 
-    Write-VerboseSummary -Label 'Collected Teams' -Value $result.Teams.Count
-    Write-VerboseSummary -Label 'Collected team membership rows' -Value $result.Memberships.Count
+    Write-VerboseSummary -Label 'Collected Teams' -Value (Get-ItemCount $result.Teams)
+    Write-VerboseSummary -Label 'Collected team membership rows' -Value (Get-ItemCount $result.Memberships)
     return $result
 }
 
@@ -1148,7 +1175,7 @@ function Get-OneDriveInventory {
 
     $eligibleUsers = @($Users | Where-Object { $_.UserType -ne 'Guest' })
     $eligibleUsers = Apply-DomainScope -Rows $eligibleUsers -FieldName 'PrimaryEmailDomain' -Domains $DomainScope
-    Write-VerboseSummary -Label 'Eligible OneDrive user accounts' -Value $eligibleUsers.Count
+    Write-VerboseSummary -Label 'Eligible OneDrive user accounts' -Value (Get-ItemCount $eligibleUsers)
 
     $rows = [System.Collections.Generic.List[object]]::new()
     $notProvisionedCount = 0
@@ -1212,7 +1239,7 @@ function Get-OneDriveInventory {
         AttemptedUserCount = $userList.Count
     }
 
-    Write-VerboseSummary -Label 'Collected OneDrive rows' -Value $result.Rows.Count
+    Write-VerboseSummary -Label 'Collected OneDrive rows' -Value (Get-ItemCount $result.Rows)
     Write-VerboseSummary -Label 'Users without provisioned OneDrive' -Value $result.NotProvisionedCount
     return $result
 }
@@ -1262,7 +1289,7 @@ function Get-SharePointInventory {
 
     Add-Note 'SharePoint site discovery uses Microsoft Graph delegated access. If your admin account lacks consent or visibility, this section can be incomplete.'
     $sorted = @($rows | Sort-Object Url)
-    Write-VerboseSummary -Label 'Collected SharePoint sites' -Value $sorted.Count
+    Write-VerboseSummary -Label 'Collected SharePoint sites' -Value (Get-ItemCount $sorted)
     return $sorted
 }
 
@@ -1399,8 +1426,8 @@ function Build-AliasDirectory {
         Collisions = @($collisions | Sort-Object Address)
     }
 
-    Write-VerboseSummary -Label 'Collected alias directory rows' -Value $result.Entries.Count
-    Write-VerboseSummary -Label 'Detected alias collisions' -Value $result.Collisions.Count
+    Write-VerboseSummary -Label 'Collected alias directory rows' -Value (Get-ItemCount $result.Entries)
+    Write-VerboseSummary -Label 'Detected alias collisions' -Value (Get-ItemCount $result.Collisions)
     return $result
 }
 
@@ -2802,12 +2829,12 @@ try {
     $aliasDirectory = Build-AliasDirectory -Users $users -UserMailboxes $mailboxes.User -SharedMailboxes $mailboxes.Shared -OtherMailboxes $mailboxes.Other -DistributionGroups $distributionGroups.Groups -DynamicDistributionGroups $dynamicDistributionGroups -Teams $teams.Teams
 
     $payload = New-ReportPayload -Tenant $tenant -Users $users -Mailboxes $mailboxes -DistributionGroups $distributionGroups -DynamicDistributionGroups $dynamicDistributionGroups -Teams $teams -OneDrives $oneDrives -SharePointSites $sharePointSites -Aliases $aliasDirectory -DomainScope $PrimaryEmailDomainFilter
-    $csvPaths = Export-CsvSidecars -Payload $payload -HtmlPath $OutputPath
+    $csvPaths = @(Export-CsvSidecars -Payload $payload -HtmlPath $OutputPath)
     New-HtmlReport -Payload $payload -FilePath $OutputPath
 
     Write-Host ""
     Write-Host ("Report written to: {0}" -f $OutputPath) -ForegroundColor Green
-    Write-Host ("CSV sidecars written: {0}" -f $csvPaths.Count) -ForegroundColor Green
+    Write-Host ("CSV sidecars written: {0}" -f (Get-ItemCount $csvPaths)) -ForegroundColor Green
 }
 finally {
     Disconnect-Sessions
