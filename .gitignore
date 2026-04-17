@@ -1,0 +1,9 @@
+.DS_Store
+
+# Local context / handoff state
+.planning/
+.continue-here.md
+
+# Generated tenant inventory outputs
+m365-tenant-migration-report-*.html
+m365-tenant-migration-report-*.csv
