@@ -1,27 +1,83 @@
 # Microsoft 365 Tenant Migration Inventory
 
-This repo contains a single PowerShell script, [Export-M365TenantMigrationReport.ps1](/Users/csteadman/Documents/dev/o365-migrator/Export-M365TenantMigrationReport.ps1), that inventories a source Microsoft 365 tenant before migration and writes a self-contained HTML report you can open locally in any browser, plus CSV sidecar exports for spreadsheet work.
+This repository contains PowerShell tooling for taking a source-tenant inventory before a Microsoft 365 migration.
 
-## What It Collects
+The main script, [Export-M365TenantMigrationReport.ps1](/Users/csteadman/Documents/dev/o365-migrator/Export-M365TenantMigrationReport.ps1), prompts for interactive authentication, validates that you signed into the expected tenant, collects identity and collaboration data, and writes:
 
-- Entra users, UPNs, names, and contact fields
+- a self-contained HTML report for browser review
+- CSV sidecar exports for every section
+- migration-oriented summary counts and collision detection
+
+The included [Probe-M365Tenant.ps1](/Users/csteadman/Documents/dev/o365-migrator/Probe-M365Tenant.ps1) script is a lightweight diagnostic tool for validating that Graph and Exchange cmdlets are returning live tenant data when troubleshooting.
+
+## What the Report Collects
+
+- Entra users, usernames, full names, and contact fields
 - User, shared, and other Exchange Online mailboxes
-- Mail aliases and SMTP collision detection
+- Alias and proxy address inventory with SMTP collision reporting
 - Distribution groups and dynamic distribution groups
 - Distribution group membership detail
 - Teams-backed Microsoft 365 groups
 - Team membership detail
-- Provisioned OneDrives
+- OneDrive inventory for user accounts with provisioned drives
 - SharePoint site collections
-- CSV sidecar exports for every report section
 
-## How To Run
+## Prerequisites
+
+- PowerShell 7 or newer (`pwsh`)
+- Delegated Microsoft Graph access for:
+  - `User.Read.All`
+  - `Directory.Read.All`
+  - `Organization.Read.All`
+  - `Sites.Read.All` when collecting SharePoint
+  - `Files.Read.All` when collecting OneDrive
+- Exchange Online read access for:
+  - `Get-EXOMailbox`
+  - `Get-DistributionGroup`
+  - `Get-DynamicDistributionGroup`
+  - `Get-UnifiedGroup`
+- Teams admin access is recommended for richer Teams metadata. If the `MicrosoftTeams` module is missing, the script falls back to Exchange-backed team discovery where possible.
+
+## PowerShell Modules
+
+Required for the base inventory:
+
+```powershell
+Install-Module ExchangeOnlineManagement -Scope CurrentUser
+Install-Module Microsoft.Graph.Authentication -Scope CurrentUser
+Install-Module Microsoft.Graph.Users -Scope CurrentUser
+Install-Module Microsoft.Graph.Identity.DirectoryManagement -Scope CurrentUser
+```
+
+Required when collecting SharePoint:
+
+```powershell
+Install-Module Microsoft.Graph.Sites -Scope CurrentUser
+```
+
+Required when collecting OneDrive:
+
+```powershell
+Install-Module Microsoft.Graph.Files -Scope CurrentUser
+```
+
+Optional but recommended for richer Teams inventory:
+
+```powershell
+Install-Module MicrosoftTeams -Scope CurrentUser
+```
+
+The main script will offer to install missing modules for the current user when possible.
+
+## Basic Usage
+
+Run the report script with fully interactive prompts:
 
 ```powershell
 pwsh ./Export-M365TenantMigrationReport.ps1
 ```
 
-You can also prefill values on the command line:
+Or prefill the tenant details on the command line:
 
 ```powershell
 pwsh ./Export-M365TenantMigrationReport.ps1 `
@@ -32,16 +88,69 @@ pwsh ./Export-M365TenantMigrationReport.ps1 `
   -OutputPath ./reports/source-tenant.html
 ```
 
-## Notes
+## Optional Workload Switches
 
-- The script prompts for interactive authentication.
-- Missing PowerShell modules are offered for installation under the current user.
-- If you provide `-PrimaryEmailDomainFilter`, the report is scoped to objects whose **primary SMTP address** matches those domains.
-- SharePoint site inventory remains tenant-wide because site collections do not map cleanly to a single primary email domain.
-- CSV sidecars are written beside the HTML output and respect the same command-line domain scope.
+You can skip slower or permission-sensitive workloads when you only need identity and mail data:
 
-## Recommended Permissions
+```powershell
+pwsh ./Export-M365TenantMigrationReport.ps1 `
+  -ExpectedTenantDomain contoso.onmicrosoft.com `
+  -SkipTeams `
+  -SkipOneDrive `
+  -SkipSharePoint
+```
 
-- Global admin or equivalent read access for Microsoft Graph delegated scopes
-- Exchange admin read access for mailbox and group inventory
-- Teams admin access is recommended for richer Teams metadata; the script falls back to Exchange-backed group inventory when Teams PowerShell is unavailable
+Available switches:
+
+- `-SkipTeams`
+- `-SkipOneDrive`
+- `-SkipSharePoint`
+
+These switches prevent the related collection calls and reduce the required modules and Graph scopes for that run.
+
+## Domain Filtering
+
+Use `-PrimaryEmailDomainFilter` to scope the report to one or more primary SMTP domains in a multi-domain source tenant:
+
+```powershell
+pwsh ./Export-M365TenantMigrationReport.ps1 `
+  -ExpectedTenantDomain contoso.onmicrosoft.com `
+  -PrimaryEmailDomainFilter contoso.com,fabrikam.com
+```
+
+Important behavior:
+
+- Filtering is based on the object's primary SMTP address, not every proxy address.
+- SharePoint remains tenant-wide because site collections do not map cleanly to a single primary email domain.
+- The generated HTML report also includes browser-side domain pills for interactive filtering.
+
+## Output Files
+
+Each run writes one HTML report and multiple CSV sidecars in the same directory:
+
+- `m365-tenant-migration-report-YYYYMMDD-HHMMSS.html`
+- `m365-tenant-migration-report-YYYYMMDD-HHMMSS-summary.csv`
+- `m365-tenant-migration-report-YYYYMMDD-HHMMSS-verified-domains.csv`
+- one CSV per report section, including users, mailboxes, aliases, groups, memberships, Teams, OneDrives, and SharePoint
+
+The HTML report is self-contained and intended to be opened locally in a browser.
+
+## Troubleshooting
+
+If the report completes but returns unexpectedly low counts, run the probe script to confirm that the signed-in tenant and cmdlets are returning data:
+
+```powershell
+pwsh ./Probe-M365Tenant.ps1
+```
+
+Common causes of gaps:
+
+- signed into the wrong tenant
+- Graph delegated scopes missing or not consented
+- Exchange role does not expose mailbox or group inventory
+- OneDrive access is blocked by licensing or delegated permissions
+- SharePoint site listing is constrained by visibility or Graph support for the requested query
+
+## License
+
+This project is licensed under the MIT License. See [LICENSE](/Users/csteadman/Documents/dev/o365-migrator/LICENSE).

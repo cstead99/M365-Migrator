@@ -4,7 +4,10 @@ param(
     [string]$ExpectedTenantDomain,
     [string]$TenantId,
     [string[]]$PrimaryEmailDomainFilter,
-    [string]$OutputPath
+    [string]$OutputPath,
+    [switch]$SkipTeams,
+    [switch]$SkipOneDrive,
+    [switch]$SkipSharePoint
 )
 
 Set-StrictMode -Version 3.0
@@ -119,6 +122,21 @@ function Get-OptionalDomainFilter {
     }
 
     return Normalize-DomainList @($raw)
+}
+
+function New-EmptyTeamsInventory {
+    return [pscustomobject]@{
+        Teams       = @()
+        Memberships = @()
+    }
+}
+
+function New-EmptyOneDriveInventory {
+    return [pscustomobject]@{
+        Rows                = @()
+        NotProvisionedCount = 0
+        AttemptedUserCount  = 0
+    }
 }
 
 function Resolve-OutputFilePath {
@@ -535,7 +553,9 @@ function Apply-DomainScope {
 function Connect-GraphInventory {
     param(
         [string]$ExpectedDomain,
-        [string]$TenantIdHint
+        [string]$TenantIdHint,
+        [switch]$IncludeSharePointData,
+        [switch]$IncludeOneDriveData
     )
 
     if (Get-Command -Name 'Select-MgProfile' -ErrorAction SilentlyContinue) {
@@ -548,10 +568,16 @@ function Connect-GraphInventory {
     $scopes = @(
         'User.Read.All',
         'Directory.Read.All',
-        'Organization.Read.All',
-        'Sites.Read.All',
-        'Files.Read.All'
+        'Organization.Read.All'
     )
+
+    if ($IncludeSharePointData) {
+        $scopes += 'Sites.Read.All'
+    }
+
+    if ($IncludeOneDriveData) {
+        $scopes += 'Files.Read.All'
+    }
 
     $connectParams = @{
         Scopes    = $scopes
@@ -2564,6 +2590,18 @@ try {
     Add-Note 'Primary email domain filtering is based on the object''s primary SMTP address, not its URL host or every proxy address.'
     Add-Note 'CSV sidecar exports are written beside the HTML report for spreadsheet review and migration mapping.'
 
+    if ($SkipTeams) {
+        Add-Note 'Teams collection was skipped by operator request.'
+    }
+
+    if ($SkipOneDrive) {
+        Add-Note 'OneDrive collection was skipped by operator request.'
+    }
+
+    if ($SkipSharePoint) {
+        Add-Note 'SharePoint site collection was skipped by operator request.'
+    }
+
     $AdminUpn = Read-RequiredValue -Prompt 'Admin sign-in UPN (for example admin@contoso.com)' -CurrentValue $AdminUpn
     $ExpectedTenantDomain = Read-RequiredValue -Prompt 'Expected tenant domain to validate after sign-in (for example contoso.onmicrosoft.com)' -CurrentValue $ExpectedTenantDomain
     $TenantId = Read-OptionalValue -Prompt 'Optional tenant ID GUID (recommended when your account touches multiple tenants)' -CurrentValue $TenantId
@@ -2575,10 +2613,14 @@ try {
     Ensure-Module -Name 'Microsoft.Graph.Authentication' | Out-Null
     Ensure-Module -Name 'Microsoft.Graph.Users' | Out-Null
     Ensure-Module -Name 'Microsoft.Graph.Identity.DirectoryManagement' | Out-Null
-    Ensure-Module -Name 'Microsoft.Graph.Sites' | Out-Null
-    Ensure-Module -Name 'Microsoft.Graph.Files' | Out-Null
+    if (-not $SkipSharePoint) {
+        Ensure-Module -Name 'Microsoft.Graph.Sites' | Out-Null
+    }
+    if (-not $SkipOneDrive) {
+        Ensure-Module -Name 'Microsoft.Graph.Files' | Out-Null
+    }
 
-    $tenant = Connect-GraphInventory -ExpectedDomain $ExpectedTenantDomain -TenantIdHint $TenantId
+    $tenant = Connect-GraphInventory -ExpectedDomain $ExpectedTenantDomain -TenantIdHint $TenantId -IncludeSharePointData:(-not $SkipSharePoint) -IncludeOneDriveData:(-not $SkipOneDrive)
     if ([string]::IsNullOrWhiteSpace($TenantId)) {
         $TenantId = "$($tenant.Id)"
     }
@@ -2590,9 +2632,24 @@ try {
     $mailboxes = Get-MailboxInventory
     $distributionGroups = Get-DistributionGroups
     $dynamicDistributionGroups = Get-DynamicDistributionGroups
-    $teams = Get-TeamInventory -TenantIdentifier $TenantId
-    $oneDrives = Get-OneDriveInventory -Users $users -DomainScope $PrimaryEmailDomainFilter
-    $sharePointSites = Get-SharePointInventory
+    $teams = if ($SkipTeams) {
+        New-EmptyTeamsInventory
+    }
+    else {
+        Get-TeamInventory -TenantIdentifier $TenantId
+    }
+    $oneDrives = if ($SkipOneDrive) {
+        New-EmptyOneDriveInventory
+    }
+    else {
+        Get-OneDriveInventory -Users $users -DomainScope $PrimaryEmailDomainFilter
+    }
+    $sharePointSites = if ($SkipSharePoint) {
+        @()
+    }
+    else {
+        Get-SharePointInventory
+    }
     $aliasDirectory = Build-AliasDirectory -Users $users -UserMailboxes $mailboxes.User -SharedMailboxes $mailboxes.Shared -OtherMailboxes $mailboxes.Other -DistributionGroups $distributionGroups.Groups -DynamicDistributionGroups $dynamicDistributionGroups -Teams $teams.Teams
 
     $payload = New-ReportPayload -Tenant $tenant -Users $users -Mailboxes $mailboxes -DistributionGroups $distributionGroups -DynamicDistributionGroups $dynamicDistributionGroups -Teams $teams -OneDrives $oneDrives -SharePointSites $sharePointSites -Aliases $aliasDirectory -DomainScope $PrimaryEmailDomainFilter
