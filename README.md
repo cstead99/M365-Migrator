@@ -36,7 +36,7 @@ The included [Probe-M365Tenant.ps1](/Users/csteadman/Documents/dev/o365-migrator
   - `Get-DistributionGroup`
   - `Get-DynamicDistributionGroup`
   - `Get-UnifiedGroup`
-- Teams admin access is recommended for richer Teams metadata. If the `MicrosoftTeams` module is missing, the script falls back to Exchange-backed team discovery where possible.
+- Teams admin access is recommended for richer Teams metadata. If the `MicrosoftTeams` module is missing or cannot be loaded because of a dependency conflict in the current PowerShell session, the script falls back to Exchange-backed team discovery where possible.
 
 ## PowerShell Modules
 
@@ -67,7 +67,7 @@ Optional but recommended for richer Teams inventory:
 Install-Module MicrosoftTeams -Scope CurrentUser
 ```
 
-The main script will offer to install missing modules for the current user when possible.
+The main script will offer to install missing required modules for the current user when possible. It does not auto-install `MicrosoftTeams` during a run because Teams discovery already has an Exchange fallback and the Teams module can conflict with Graph dependencies in the same PowerShell session.
 
 ## Basic Usage
 
@@ -158,7 +158,8 @@ Common causes of gaps:
 - Graph delegated scopes missing or not consented
 - Exchange role does not expose mailbox or group inventory
 - OneDrive access is blocked by licensing or delegated permissions
-- SharePoint site listing is constrained by visibility or Graph support for the requested query
+- Teams PowerShell could not load because of a `Microsoft.Identity.Client` version conflict with already-loaded modules
+- SharePoint site listing is constrained by visibility or Graph support in the tenant
 
 ## License
 

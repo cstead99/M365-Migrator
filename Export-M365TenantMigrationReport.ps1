@@ -183,7 +183,8 @@ function Ensure-Module {
     param(
         [Parameter(Mandatory)]
         [string]$Name,
-        [switch]$Optional
+        [switch]$Optional,
+        [switch]$DoNotInstallIfMissing
     )
 
     try {
@@ -191,6 +192,11 @@ function Ensure-Module {
             Write-VerboseSummary -Label 'Loading installed module' -Value $Name
             Import-Module $Name -ErrorAction Stop | Out-Null
             return $true
+        }
+
+        if ($DoNotInstallIfMissing) {
+            Write-VerboseSummary -Label 'Module not installed; skipping automatic installation' -Value $Name
+            return $false
         }
 
         $prompt = if ($Optional) {
@@ -224,6 +230,60 @@ function Ensure-Module {
 
         throw
     }
+}
+
+function Get-LatestAvailableModule {
+    param([string]$Name)
+
+    return Get-Module -ListAvailable -Name $Name |
+        Sort-Object Version -Descending |
+        Select-Object -First 1
+}
+
+function Get-LoadedAssemblyVersion {
+    param([string]$AssemblyName)
+
+    $assembly = [AppDomain]::CurrentDomain.GetAssemblies() |
+        Where-Object { $_.GetName().Name -eq $AssemblyName } |
+        Select-Object -First 1
+
+    if ($null -eq $assembly) {
+        return $null
+    }
+
+    return "$($assembly.GetName().Version)"
+}
+
+function Get-ModuleDependencyVersion {
+    param(
+        [string]$ModuleBase,
+        [string]$DependencyName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ModuleBase) -or [string]::IsNullOrWhiteSpace($DependencyName)) {
+        return $null
+    }
+
+    $depsFile = Get-ChildItem -Path $ModuleBase -Filter '*.deps.json' -Recurse -ErrorAction SilentlyContinue |
+        Sort-Object FullName |
+        Select-Object -First 1
+
+    if ($null -eq $depsFile) {
+        return $null
+    }
+
+    $content = Get-Content -LiteralPath $depsFile.FullName -Raw -ErrorAction SilentlyContinue
+    if ([string]::IsNullOrWhiteSpace($content)) {
+        return $null
+    }
+
+    $pattern = [regex]::Escape($DependencyName) + '/(?<Version>\d+\.\d+\.\d+(?:\.\d+)?)'
+    $match = [regex]::Match($content, $pattern)
+    if (-not $match.Success) {
+        return $null
+    }
+
+    return $match.Groups['Version'].Value
 }
 
 function Get-NestedValue {
@@ -893,6 +953,14 @@ function Get-TeamInventory {
 
     $teamRows = [System.Collections.Generic.List[object]]::new()
     $teamMembershipRows = [System.Collections.Generic.List[object]]::new()
+    $teamsModule = Get-LatestAvailableModule -Name 'MicrosoftTeams'
+    $loadedMsalVersion = Get-LoadedAssemblyVersion -AssemblyName 'Microsoft.Identity.Client'
+    $teamsMsalVersion = if ($null -ne $teamsModule) {
+        Get-ModuleDependencyVersion -ModuleBase $teamsModule.ModuleBase -DependencyName 'Microsoft.Identity.Client'
+    }
+    else {
+        $null
+    }
 
     function Add-TeamMembershipRecord {
         param(
@@ -921,7 +989,15 @@ function Get-TeamInventory {
             })
     }
 
-    if (Ensure-Module -Name 'MicrosoftTeams' -Optional) {
+    if ($null -eq $teamsModule) {
+        Add-Note 'MicrosoftTeams PowerShell is not installed. Using Exchange-backed Teams discovery.'
+        Write-Verbose 'MicrosoftTeams module is not installed; using Exchange-backed team discovery only.'
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($loadedMsalVersion) -and -not [string]::IsNullOrWhiteSpace($teamsMsalVersion) -and $loadedMsalVersion -ne $teamsMsalVersion) {
+        Add-Note ("Skipping Teams PowerShell enrichment because the current session already loaded Microsoft.Identity.Client {0}, while MicrosoftTeams {1} expects {2}. Exchange-backed Teams discovery will continue." -f $loadedMsalVersion, $teamsModule.Version, $teamsMsalVersion)
+        Write-Verbose ("Skipping MicrosoftTeams import due to Microsoft.Identity.Client version mismatch. Loaded={0}; MicrosoftTeams expects={1}." -f $loadedMsalVersion, $teamsMsalVersion)
+    }
+    elseif (Ensure-Module -Name 'MicrosoftTeams' -Optional -DoNotInstallIfMissing) {
         Write-Verbose 'MicrosoftTeams module is available; attempting Teams PowerShell enrichment.'
         try {
             Write-Step 'Authenticating to Microsoft Teams'
@@ -996,7 +1072,8 @@ function Get-TeamInventory {
         }
     }
     else {
-        Write-Verbose 'MicrosoftTeams module is unavailable; using Exchange-backed team discovery only.'
+        Add-Note 'MicrosoftTeams PowerShell could not be loaded in this session. Using Exchange-backed Teams discovery.'
+        Write-Verbose 'MicrosoftTeams module could not be loaded; using Exchange-backed team discovery only.'
     }
 
     if ($teamRows.Count -eq 0) {
@@ -1142,13 +1219,14 @@ function Get-OneDriveInventory {
 
 function Get-SharePointInventory {
     Write-Step 'Collecting SharePoint site inventory'
+    Write-Verbose 'Using broad Microsoft Graph site enumeration because server-side root-site filtering is not supported consistently across tenants.'
 
     try {
-        $sites = @(Get-MgSite -All -Filter "siteCollection/root ne null" -Property 'id,displayName,webUrl,createdDateTime,lastModifiedDateTime,siteCollection,sharepointIds')
+        $sites = @(Get-MgSite -All -Property 'id,displayName,webUrl,createdDateTime,lastModifiedDateTime,siteCollection,sharepointIds')
     }
     catch {
-        Add-WarningNote "Filtered SharePoint site discovery failed. Retrying with the broader Graph site listing. Details: $($_.Exception.Message)"
-        $sites = @(Get-MgSite -All -Property 'id,displayName,webUrl,createdDateTime,lastModifiedDateTime,siteCollection,sharepointIds')
+        Add-WarningNote "SharePoint site discovery failed: $($_.Exception.Message)"
+        return @()
     }
 
     $rows = foreach ($site in $sites) {
